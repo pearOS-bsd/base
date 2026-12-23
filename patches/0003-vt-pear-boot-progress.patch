@@ -124,10 +124,10 @@ index 5b4be11..f337770 100644
  		vt_flush(vd);
 diff --git a/sys/dev/vt/vt_pear.c b/sys/dev/vt/vt_pear.c
 new file mode 100644
-index 0000000..be71fb3
+index 0000000..2de5dd2
 --- /dev/null
 +++ b/sys/dev/vt/vt_pear.c
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,379 @@
 +/*-
 + * SPDX-License-Identifier: BSD-2-Clause
 + *
@@ -145,6 +145,7 @@ index 0000000..be71fb3
 + */
 +
 +#include <sys/cdefs.h>
++#include "opt_efirt.h"
 +#include "opt_splash.h"
 +
 +#include <sys/param.h>
@@ -154,6 +155,11 @@ index 0000000..be71fb3
 +#include <sys/reboot.h>
 +#include <sys/linker.h>
 +#include <sys/sysctl.h>
++#include <sys/eventhandler.h>
++#ifdef EFIRT
++#include <sys/efi.h>
++#include <sys/uuid.h>
++#endif
 +#include <sys/splash.h>
 +
 +#include <machine/metadata.h>
@@ -285,6 +291,48 @@ index 0000000..be71fb3
 +		callout_reset(&pear_callout, hz / 8, pear_tick, NULL);
 +}
 +
++#define	TEXT_W		400
++
++static uint8_t pear_text[TEXT_W * 2 * PEAR_FONT2_HEIGHT * 4];
++/* the text in ASCII, '~' standing for the ellipsis */
++static void
++draw_line(struct vt_device *vd, const char *str, int top)
++{
++	int s = vd->vd_width >= 2560 ? 2 : 1, w = TEXT_W * s;
++	int h = s == 2 ? PEAR_FONT2_HEIGHT : PEAR_FONT1_HEIGHT;
++	int ascent = s == 2 ? PEAR_FONT2_ASCENT : PEAR_FONT1_ASCENT;
++	const struct pear_glyph *g = s == 2 ? pear_glyphs2 : pear_glyphs1;
++	const uint8_t *font = s == 2 ? pear_font2 : pear_font1;
++	int i, x, y, pen, total = 0;
++
++	if (vd->vd_driver->vd_bitblt_argb == NULL || vd->vd_width < (u_int)w)
++		return;
++	for (i = 0; str[i] != '\0'; i++)
++		total += g[str[i] == '~' ? 95 : str[i] - 32].width;
++	for (i = 0; i < w * h; i++)
++		put(&pear_text[i * 4], 0);
++	pen = (w - total) / 2;
++	for (i = 0; str[i] != '\0'; i++) {
++		const struct pear_glyph *c = &g[str[i] == '~' ? 95 : str[i] - 32];
++
++		for (y = 0; y < h; y++)
++			for (x = 0; x < c->width; x++)
++				if (pen + x >= 0 && pen + x < w)
++					put(&pear_text[(y * w + pen + x) * 4], font[c->offset + y * c->width + x]);
++		pen += c->width;
++	}
++	vd->vd_driver->vd_bitblt_argb(vd, vd->vd_curwindow, pear_text, w, h, (vd->vd_width - w) / 2, top < 0 ? -top - ascent : top);
++}
++
++/* the line under the bar: the bar's centre + half of its view (9) + 24 is the baseline */
++static void
++draw_text(struct vt_device *vd, const char *str)
++{
++	int s = vd->vd_width >= 2560 ? 2 : 1;
++
++	draw_line(vd, str, -((int)(vd->vd_height * 94) / 100 - 34 * s + 33 * s));
++}
++
 +/* the root file system cannot be mounted: xnu shows the sign "noroot" then */
 +void
 +vt_pear_fail(void)
@@ -321,11 +369,9 @@ index 0000000..be71fb3
 +	if (vd->vd_driver->vd_bitblt_argb != NULL)
 +		vd->vd_driver->vd_bitblt_argb(vd, vd->vd_curwindow, pear_sign, d, d,
 +		    (vd->vd_width - d) / 2, (vd->vd_height - d) / 2);
++	draw_line(vd, "pearos.xyz/bsd", (vd->vd_height + d) / 2 + 24 * s);
 +}
 +
-+#define	TEXT_W		400
-+
-+static uint8_t pear_text[TEXT_W * 2 * PEAR_FONT2_HEIGHT * 4];
 +static bool pear_install;
 +
 +static void
@@ -345,38 +391,6 @@ index 0000000..be71fb3
 +	else
 +		vd->vd_driver->vd_bitblt_bmp(vd, vd->vd_curwindow, vt_logo_image, NULL, vt_logo_width, vt_logo_height,
 +		    (vd->vd_width - vt_logo_width) / 2, (vd->vd_height - vt_logo_height) / 2, TC_WHITE, TC_BLACK);
-+}
-+
-+/* the text in ASCII, '~' standing for the ellipsis */
-+static void
-+draw_text(struct vt_device *vd, const char *str)
-+{
-+	int s = vd->vd_width >= 2560 ? 2 : 1, w = TEXT_W * s;
-+	int h = s == 2 ? PEAR_FONT2_HEIGHT : PEAR_FONT1_HEIGHT;
-+	int ascent = s == 2 ? PEAR_FONT2_ASCENT : PEAR_FONT1_ASCENT;
-+	const struct pear_glyph *g = s == 2 ? pear_glyphs2 : pear_glyphs1;
-+	const uint8_t *font = s == 2 ? pear_font2 : pear_font1;
-+	int i, x, y, pen, total = 0;
-+
-+	if (vd->vd_driver->vd_bitblt_argb == NULL || vd->vd_width < (u_int)w)
-+		return;
-+	for (i = 0; str[i] != '\0'; i++)
-+		total += g[str[i] == '~' ? 95 : str[i] - 32].width;
-+	for (i = 0; i < w * h; i++)
-+		put(&pear_text[i * 4], 0);
-+	pen = (w - total) / 2;
-+	for (i = 0; str[i] != '\0'; i++) {
-+		const struct pear_glyph *c = &g[str[i] == '~' ? 95 : str[i] - 32];
-+
-+		for (y = 0; y < h; y++)
-+			for (x = 0; x < c->width; x++)
-+				if (pen + x >= 0 && pen + x < w)
-+					put(&pear_text[(y * w + pen + x) * 4], font[c->offset + y * c->width + x]);
-+		pen += c->width;
-+	}
-+	/* the bar's centre + half of its view (9) + 24 is the baseline */
-+	vd->vd_driver->vd_bitblt_argb(vd, vd->vd_curwindow, pear_text, w, h,
-+	    (vd->vd_width - w) / 2, (vd->vd_height * 94) / 100 - 34 * s + 33 * s - ascent);
 +}
 +
 +/* macOS: IASTimeRemainingFormatter */
@@ -451,6 +465,28 @@ index 0000000..be71fb3
 +}
 +SYSCTL_PROC(_kern_vt, OID_AUTO, pear_install, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
 +    pear_install_sysctl, "A", "the install / update screen of pearOS: \"DONE-of-1000 [SECONDS-left]\", empty to leave");
++
++#ifdef EFIRT
++/*
++ * A panic leaves a record in NVRAM, where xnu leaves it: loader.efi shows its dialog at the next start.
++ */
++static void
++pear_panic_record(void *arg __unused, int howto __unused)
++{
++	static struct uuid apple = { 0x7c436110, 0xab2a, 0x4bbb, 0xa8, 0x80, { 0xfe, 0x41, 0x99, 0x5c, 0x9f, 0x82 } };
++	static uint16_t name[] = { 'A', 'A', 'P', 'L', ',', 'P', 'a', 'n', 'i', 'c', 'I', 'n', 'f', 'o', '0', '0', '0', '0', 0 };
++	static char info[512];
++	static bool done;
++
++	if (!KERNEL_PANICKED() || done)
++		return;
++	done = true;
++	snprintf(info, sizeof(info), "%s %s: %s", ostype, osrelease, panicstr);
++	/* non volatile, boot service and runtime access */
++	(void)efi_var_set(name, &apple, 7, strlen(info), info);
++}
++EVENTHANDLER_DEFINE(shutdown_post_sync, pear_panic_record, NULL, SHUTDOWN_PRI_FIRST);
++#endif
 +
 +static void
 +pear_start_timer(void *arg __unused)

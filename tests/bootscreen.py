@@ -192,13 +192,21 @@ NVRAM = {
     'update': [(IAS, 'IASCurrentInstallPhase', 'two'), (IAS, 'IASInstallPhaseList', '<array>%s</array>' % PHASES)],
     'nokernel': [(APPLE, 'boot-args', 'kernel=nokernel')],
     'noroot': [(APPLE, 'boot-args', 'vfs.root.mountfrom=ufs:/dev/nodisk')],
+    'globe': [(APPLE, 'boot-args', 'pear.screen=globe')],
+    'globe-warning': [(APPLE, 'boot-args', 'pear.screen=globe-warning')],
 }
 
+def globe(s, warning):
+    cx, cy = s.w // 2, s.h // 2
+    gy = cy - 20    # the globe's middle: 80 of 200 points of its picture
+    return s.lit(cx - 70, gy - 70, cx + 70, gy + 70, 100) > 800 and (s.lit(cx + 15, gy + 30, cx + 80, gy + 75, 170) > 500) == warning \
+        and s.lit(cx - 60, cy + 70, cx + 60, cy + 90, 80) > 80 and s.lit(0, 0, s.w, s.h // 5) == 0
+
 def sign(s):
-    """the prohibitory sign alone in the middle"""
+    """the prohibitory sign with the address under it"""
     cx, cy = s.w // 2, s.h // 2
     ring = all(100 < s.grey(cx + dx, cy + dy) < 200 for dx, dy in ((-42, 0), (42, 0), (0, -42), (0, 42), (0, 0), (-20, -20), (20, 20)))
-    return ring and s.grey(cx + 20, cy - 20) < 24 and s.clean()
+    return ring and s.grey(cx + 20, cy - 20) < 24 and s.clean() and s.lit(cx - 60, cy + 66, cx + 60, cy + 90, 80) > 80
 
 def shell(vm, command):
     """runs a command in the shell of the serial line and waits for it"""
@@ -229,6 +237,45 @@ def install(image, d):
             and s.lit(0, 0, s.w, s.h // 4) == 0 and s.lit(0, 0, s.w // 4, s.h) == 0)
     return checks, vm
 
+def dialog(s):
+    """the dialog after a panic: the grey power symbol and six lines of text"""
+    cx, cy = s.w // 2, s.h // 2
+    lines = sum(s.lit(cx - 200, cy + (i * 30 - 75) - 9, cx + 200, cy + (i * 30 - 75) + 9, 150) > 150 for i in range(6))
+    return lines == 6 and 40 < s.grey(cx - 160, cy) < 80
+
+def panic(image, d):
+    """a real panic, the reboot, the dialog, which goes by itself (and by a key), then a normal start"""
+    checks = {}
+    vm, _ = run(image, d)
+    for how in ('timeout', 'key'):
+        shell(vm, 'true')
+        mark = len(vm.log())
+        vm.type('sysctl debug.kdb.panic=1\n')
+        seen, t0, shot = None, time.time(), None
+        while time.time() - t0 < 240:
+            try:
+                s = Screen(vm.shot('now'))
+                if dialog(s) and seen is None:
+                    seen, shot = time.time(), s
+                    if how == 'key':
+                        vm.keys(['spc'], 200)
+                elif seen is not None and not dialog(s):
+                    break
+            except (OSError, IndexError, ValueError):
+                pass
+            time.sleep(0.2)
+        gone = time.time() - seen if seen else 0
+        while time.time() - t0 < 240 and 'PEAR-BOOT ' not in vm.log()[mark:]:
+            time.sleep(0.5)
+        checks['panic: the dialog on the next start'] = shot is not None
+        if how == 'timeout':
+            checks['panic: it goes by itself after ten seconds (%.1f s)' % gone] = 7 < gone < 14
+            keep(d, [], dialog=shot)
+        else:
+            checks['panic: a key ends it (%.1f s)' % gone] = 0 < gone < 6
+        checks['panic (%s): the system starts again' % how] = 'PEAR-BOOT ' in vm.log()[mark:]
+    return checks, vm
+
 def nvram(name, image, d):
     """boots, writes NVRAM, reboots and looks at the second boot"""
     vm, _ = run(image, d)
@@ -244,6 +291,7 @@ def nvram(name, image, d):
     vm.type('shutdown -r now\n')
     shots, t0 = [], time.time()
     fails = name in ('nokernel', 'noroot')
+    mode = name.startswith('globe')
     while time.time() - t0 < 240:
         try:
             s = Screen(vm.shot('now'))
@@ -253,7 +301,9 @@ def nvram(name, image, d):
             pass
         if fails and shots and sign(shots[-1][1]):
             break
-        if not fails and 'PEAR-BOOT ' in vm.log()[mark:]:
+        if mode and shots and globe(shots[-1][1], name == 'globe-warning'):
+            break
+        if not fails and not mode and 'PEAR-BOOT ' in vm.log()[mark:]:
             break
         time.sleep(0.2)
     after = vm.log()[mark:]
@@ -266,6 +316,8 @@ def nvram(name, image, d):
         checks['boot-args kept whole'] = 'args=-v pear.argtest=7' in second
     elif name == 'update':
         checks['update phase: the bar starts at its window (start=614)'] = ' start=614 ' in second
+    elif mode:
+        checks['%s screen with the address' % name] = globe(last, name == 'globe-warning')
     else:
         checks['prohibitory sign'] = sign(last)
         time.sleep(1)
@@ -279,14 +331,14 @@ def nvram(name, image, d):
 
 def main():
     image, out, names = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
-    names = names or ['normal', 'verbose', 'safe', 'single', 'recovery', 'rescue', 'bios', 'install', *NVRAM]
+    names = names or ['normal', 'verbose', 'safe', 'single', 'recovery', 'rescue', 'bios', 'install', 'panic', *NVRAM]
     bad = 0
     for name in names:
-        if name == 'install':
-            checks, vm = install(image, os.path.join(out, name))
+        if name in ('install', 'panic'):
+            checks, vm = (install if name == 'install' else panic)(image, os.path.join(out, name))
         else:
             checks, vm = (nvram if name in NVRAM else scenario)(name, image, os.path.join(out, name))
-        if name in NVRAM or name == 'install':
+        if name in NVRAM or name in ('install', 'panic'):
             vm.stop()
         print('== %s: %s' % (name, line(vm)))
         for what, ok in checks.items():
