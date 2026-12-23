@@ -4,7 +4,7 @@ Fails when something is missing that is not on the list of things the image buil
 import re, subprocess, sys
 
 REMOVABLE = [
-    r'usr/lib32(/|$)', r'libexec/ld-elf32', r'usr/libexec/ld-elf32', r'usr/bin/ldd32$', r'etc/mtree/BSD\.lib32\.dist$',
+    r'usr/lib32(/|$)', r'libexec/ld-elf32', r'usr/libexec/ld-elf32', r'usr/bin/ldd32$', r'(var/db/etcupdate/current/)?etc/mtree/BSD\.lib32\.dist$',
     r'usr/tests(/|$)', r'usr/share/(examples|doc|man)(/|$)', r'usr/share/openssl/man(/|$)',
     r'usr/lib/clang(/|$)', r'usr/lib/debug(/|$)',
     # parts of the compiler: its libraries, and the tools that are names of llvm programs
