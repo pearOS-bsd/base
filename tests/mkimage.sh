@@ -15,7 +15,7 @@ boot_multicons="YES"
 boot_serial="YES"
 console="comconsole,efi"
 CONF
-echo '/dev/ufs/PEARBASE / ufs ro 1 1' > "$R/etc/fstab"
+echo '/dev/ufs/PEARBASE / ufs rw 1 1' > "$R/etc/fstab"
 cat > "$R/etc/rc.conf" <<'CONF'
 root_rw_mount="YES"
 sendmail_enable="NONE"
@@ -23,7 +23,6 @@ cron_enable="NO"
 syslogd_enable="YES"
 sshd_enable="NO"
 CONF
-sed -i '' 's|^/dev/ufs/PEARBASE / ufs ro|/dev/ufs/PEARBASE / ufs rw|' "$R/etc/fstab"
 cat > "$R/etc/rc.local" <<'CONF'
 exec > /dev/console 2>&1
 echo "PEAR-TEST uname: $(uname -a)"
