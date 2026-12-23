@@ -1,0 +1,162 @@
+geom: give disks the names a Mac gives them (diskN, diskNsM, rdiskN) as aliases
+
+--- a/sys/geom/geom_dev.c
++++ b/sys/geom/geom_dev.c
+@@ -58,10 +58,28 @@
+ #include <geom/geom_int.h>
+ #include <machine/stdarg.h>
+ 
++/*
++ * pearOS: the names a Mac gives disks, as aliases next to FreeBSD's own:
++ *	ada0 -> disk0 rdisk0	ada0p2 -> disk0s2 rdisk0s2	ada0s1 -> disk0s1 rdisk0s1
++ * for the disks of ada(4), da(4), nda(4), nvd(4), vtblk(4), mmcsd(4), cd(4) and md(4).  A whole disk gets the lowest free number when
++ * its first provider appears and keeps it until its last one is gone.  Numbers in kern.geom.dev.macdisk_reserved are not given to a disk:
++ * by default 3, the APFS container of the system volumes as pearOS presents it to Mac programs.  A Mac has a block device (diskN) and a raw
++ * one (rdiskN); FreeBSD disk devices are raw, so both names are the same device.  All of this runs in the GEOM event thread, under the
++ * topology lock.
++ */
++#define	G_MACDISK_MAX	64
++static struct {
++	char	base[16];
++	int	refs;
++} g_macdisk[G_MACDISK_MAX];
++
++static u_long g_macdisk_reserved = 1UL << 3;
++
+ struct g_dev_softc {
+ 	struct mtx	 sc_mtx;
+ 	struct cdev	*sc_dev;
+ 	struct cdev	*sc_alias;
++	int		 sc_macunit;	/* N of its diskN names, -1 for none */
+ 	int		 sc_open;
+ 	u_int		 sc_active;
+ 	struct selinfo	 sc_selinfo;
+@@ -129,6 +147,8 @@
+     &g_dev_del_max_sectors, 0, "Maximum number of sectors in a single "
+     "delete request sent to the provider. Larger requests are chunked "
+     "so they can be interrupted. (0 = disable chunking)");
++SYSCTL_ULONG(_kern_geom_dev, OID_AUTO, macdisk_reserved, CTLFLAG_RDTUN,
++    &g_macdisk_reserved, 0, "Bit mask of diskN numbers that no disk gets");
+ 
+ static char *dumpdev = NULL;
+ static void
+@@ -210,6 +230,100 @@
+ 	return (error);
+ }
+ 
++/*
++ * Splits "ada0p2" into the whole disk "ada0" and the Mac's suffix "s2"; false for a name that is not a disk or one of its partitions.
++ */
++static bool
++g_macdisk_parse(const char *name, char *base, size_t baselen, char *suffix, size_t suffixlen)
++{
++	static const char *const drivers[] = { "ada", "da", "nda", "nvd", "vtbd", "mmcsd", "cd", "md" };
++	const char *p, *digits;
++	size_t len, n;
++	u_int i;
++
++	for (i = 0; i < nitems(drivers); i++) {
++		len = strlen(drivers[i]);
++		if (strncmp(name, drivers[i], len) == 0 && name[len] >= '0' && name[len] <= '9')
++			break;
++	}
++	if (i == nitems(drivers))
++		return (false);
++	for (p = name + len; *p >= '0' && *p <= '9'; p++)
++		;
++	if (p - name >= baselen)
++		return (false);
++	strlcpy(base, name, p - name + 1);
++	suffix[0] = '\0';
++	n = 0;
++	while (*p == 'p' || *p == 's') {
++		digits = ++p;
++		while (*p >= '0' && *p <= '9')
++			p++;
++		if (p == digits || n + (p - digits) + 2 > suffixlen)
++			return (false);
++		suffix[n++] = 's';
++		memcpy(suffix + n, digits, p - digits);
++		n += p - digits;
++		suffix[n] = '\0';
++	}
++	return (*p == '\0');
++}
++
++static int
++g_macdisk_ref(const char *base)
++{
++	int i, unit = -1;
++
++	g_topology_assert();
++	for (i = 0; i < G_MACDISK_MAX; i++) {
++		if (g_macdisk[i].refs > 0) {
++			if (strcmp(g_macdisk[i].base, base) == 0) {
++				g_macdisk[i].refs++;
++				return (i);
++			}
++		} else if (unit == -1 && (g_macdisk_reserved & (1UL << i)) == 0)
++			unit = i;
++	}
++	if (unit != -1) {
++		strlcpy(g_macdisk[unit].base, base, sizeof(g_macdisk[unit].base));
++		g_macdisk[unit].refs = 1;
++	}
++	return (unit);
++}
++
++static void
++g_macdisk_unref(int unit)
++{
++
++	g_topology_assert();
++	if (unit >= 0 && g_macdisk[unit].refs > 0)
++		g_macdisk[unit].refs--;
++}
++
++static void
++g_macdisk_aliases(struct g_dev_softc *sc, const char *name)
++{
++	static const char *const formats[] = { "disk%d%s", "rdisk%d%s" };
++	char base[16], suffix[16];
++	struct cdev *adev;
++	u_int i;
++	int error;
++
++	sc->sc_macunit = -1;
++	if (!g_macdisk_parse(name, base, sizeof(base), suffix, sizeof(suffix)))
++		return;
++	sc->sc_macunit = g_macdisk_ref(base);
++	if (sc->sc_macunit == -1)
++		return;
++	for (i = 0; i < nitems(formats); i++) {
++		error = make_dev_alias_p(MAKEDEV_CHECKNAME | MAKEDEV_WAITOK,
++		    &adev, sc->sc_dev, formats[i], sc->sc_macunit, suffix);
++		if (error != 0)
++			printf("%s: no Mac name for %s, error %d\n", __func__,
++			    name, error);
++	}
++}
++
+ static void
+ g_dev_destroy(void *arg, int flags __unused)
+ {
+@@ -404,6 +518,8 @@
+ 	g_dev_attrchanged(cp, "GEOM::physpath");
+ 	snprintf(buf, sizeof(buf), "cdev=%s", gp->name);
+ 	devctl_notify("GEOM", "DEV", "CREATE", buf);
++	g_macdisk_aliases(sc, pp->name);
++
+ 	/*
+ 	 * Now add all the aliases for this drive
+ 	 */
+@@ -866,6 +982,9 @@
+ 		(void)dumper_remove(devtoname(dev), &kda);
+ 	}
+ 
++	g_macdisk_unref(sc->sc_macunit);
++	sc->sc_macunit = -1;
++
+ 	/* Destroy the struct cdev *so we get no more requests */
+ 	delist_dev(dev);
+ 	destroy_dev_sched_cb(dev, g_dev_callback, cp);

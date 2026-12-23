@@ -7,7 +7,7 @@ pearOS builds its own `base.txz` and `kernel.txz` from FreeBSD source instead of
 | `freebsd.conf` | the FreeBSD release and the exact commit of the source; the release tag |
 | `src.conf` | what is not built (only what the image deleted anyway) |
 | `conf/PEAROS` | the kernel configuration |
-| `patches/` | every change to FreeBSD's source; today one: the pearOS boot logo |
+| `patches/` | every change to FreeBSD's source: the pearOS boot logo; disks also named `diskN`, `diskNsM`, `rdiskN` as on a Mac |
 | `build.sh` | builds `base-<arch>.txz`, `kernel-<arch>.txz`, `src-<arch>.txz` (kernel sources) and `SHA256SUMS-<arch>` |
 | `tests/` | comparison with FreeBSD's release tarballs, test image, boot test |
 
