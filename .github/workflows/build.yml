@@ -38,7 +38,8 @@ jobs:
           run: |
             set -e
             df -h /var/tmp; sysctl -n hw.ncpu
-            TARGET=${{ matrix.target }} OUT="$PWD/out" sh build.sh
+            mkdir -p out
+            TARGET=${{ matrix.target }} OUT="$PWD/out" sh build.sh || { cp /var/tmp/pearos-base/*.log out/; xz -f out/*.log; echo 1 > out/FAILED; exit 0; }
             cp /var/tmp/pearos-base/*.log out/ && xz -f out/*.log
             . ./freebsd.conf
             if [ ${{ matrix.target }} = amd64 ]; then
@@ -57,6 +58,8 @@ jobs:
               sh tests/mkimage.sh "$PWD/out" "$PWD/out/boot-test.img" $M/darwinator/darwinator.ko $M/clevo_dchu/clevo_dchu.ko $M/drm/virtio_gpu/virtio_gpu.ko
               xz -T0 -2 out/boot-test.img
             fi
+      - name: The build succeeded
+        run: "[ ! -e out/FAILED ] && ls out/base-${{ matrix.target }}.txz"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

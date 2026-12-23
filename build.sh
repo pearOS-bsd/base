@@ -6,6 +6,7 @@
 #   OUT=dir   (default $WORK/out)
 #   JOBS=n    (default: number of CPUs)
 # Nothing is installed on the build machine.
+# As in FreeBSD's release/Makefile, the distribution is staged with an absolute DISTDIR and no DESTDIR (a DESTDIR is joined to it and ends up relative).
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/freebsd.conf"
@@ -40,11 +41,11 @@ step() {	# name, command...: run, log, record the time
 step buildworld $MK -j"$JOBS" buildworld
 step buildkernel $MK -j"$JOBS" buildkernel KERNCONF=PEAROS
 chflags -R noschg "$STAGE" 2>/dev/null || true; rm -rf "$STAGE"; mkdir -p "$STAGE" "$STAGE.pkg"
-step distributeworld $MK distributeworld DESTDIR="$STAGE" DISTDIR=dist DB_FROM_SRC=yes
-step distributekernel $MK distributekernel KERNCONF=PEAROS DESTDIR="$STAGE" DISTDIR=dist DB_FROM_SRC=yes
+step distributeworld $MK distributeworld DISTDIR="$STAGE" DB_FROM_SRC=yes
+step distributekernel $MK distributekernel KERNCONF=PEAROS DISTDIR="$STAGE" DB_FROM_SRC=yes
 rm -f "$STAGE.pkg"/*
-step packageworld $MK packageworld DESTDIR="$STAGE" DISTDIR=dist PACKAGEDIR="$STAGE.pkg"
-step packagekernel $MK packagekernel KERNCONF=PEAROS DESTDIR="$STAGE" DISTDIR=dist PACKAGEDIR="$STAGE.pkg"
+step packageworld $MK packageworld DISTDIR="$STAGE" PACKAGEDIR="$STAGE.pkg"
+step packagekernel $MK packagekernel KERNCONF=PEAROS DISTDIR="$STAGE" PACKAGEDIR="$STAGE.pkg"
 cp "$STAGE.pkg/base.txz" "$OUT/base-$TARGET.txz"; cp "$STAGE.pkg/kernel.txz" "$OUT/kernel-$TARGET.txz"
 # the kernel sources of exactly this kernel, for the modules built outside of it (darwinator, virtio_gpu, ...): the layout of FreeBSD's src.txz
 rm -rf "$WORK/srcpkg"; mkdir -p "$WORK/srcpkg/usr/src"; cp -Rp "$SRC/sys" "$WORK/srcpkg/usr/src/sys"
