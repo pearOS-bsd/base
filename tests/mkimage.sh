@@ -5,6 +5,7 @@ set -e
 OUT=$1; IMG=$2; shift 2
 W="$(mktemp -d /var/tmp/pearos-img.XXXXXX)"; R="$W/root"; mkdir -p "$R" "$W/esp/EFI/BOOT"
 for s in base kernel; do tar -xpf "$OUT/$s-amd64.txz" --no-fflags -C "$R"; done
+if [ -n "$MACHO" ]; then install -m 755 "$MACHO" "$R/root/macho"; fi
 mkdir -p "$R/boot/modules"; for m in "$@"; do install -m 555 "$m" "$R/boot/modules/"; done
 kldxref "$R/boot/modules"
 cat > "$R/boot/loader.conf" <<'CONF'
@@ -36,6 +37,8 @@ done
 failed=""; for s in devd syslogd; do pgrep -q -x $s || failed="$failed $s"; done
 echo "PEAR-TEST ssh-keygen: $(ssh-keygen -q -t ed25519 -N '' -f /tmp/k && echo ok)"
 echo "PEAR-TEST services not running:${failed:- none}"
+if [ -x /root/macho ]; then echo "PEAR-TEST macho: $(/root/macho) $?"; fi
+echo "PEAR-TEST fallback: $([ -f /boot/kernel.old/kernel ] && echo present)"
 echo "PEAR-TEST DONE"
 (sleep 20; shutdown -p now) >/dev/null 2>&1 &
 CONF

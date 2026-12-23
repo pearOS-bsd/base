@@ -58,6 +58,8 @@ def main():
         'kernel is PEAROS': 'PEAR-TEST ident: PEAROS' in log,
         'all modules loaded': 'PEAR-TEST module' in log and 'FAILED' not in log,
         'devd and syslogd run': 'PEAR-TEST services not running: none' in log,
+        'darwinator is built in and runs a Mach-O file': 'PEAR-TEST macho: hello from a Mach-O file 7' in log,
+        '/boot/kernel.old is there': 'PEAR-TEST fallback: present' in log,
         'ssh-keygen works': 'PEAR-TEST ssh-keygen: ok' in log,
         'no panic': 'panic:' not in log,
         'powered off by itself': off,
