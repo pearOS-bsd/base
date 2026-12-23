@@ -29,10 +29,11 @@ echo "PEAR-TEST uname: $(uname -a)"
 echo "PEAR-TEST ident: $(uname -i)"
 echo "PEAR-TEST version: $(freebsd-version -ku | tr '\n' ' ')"
 for m in /boot/modules/*.ko; do
+	[ -e "$m" ] || continue
 	n=$(basename "$m" .ko); [ "$n" = virtio_gpu ] && continue	# needs drm.ko of the drm-kmod package
 	if kldload "$m"; then echo "PEAR-TEST module $n: ok"; else echo "PEAR-TEST module $n: FAILED"; dmesg | tail -5; fi
 done
-failed=""; for s in devfs syslogd; do service $s onestatus >/dev/null 2>&1 || failed="$failed $s"; done
+failed=""; for s in devd syslogd; do pgrep -q -x $s || failed="$failed $s"; done
 echo "PEAR-TEST ssh-keygen: $(ssh-keygen -q -t ed25519 -N '' -f /tmp/k && echo ok)"
 echo "PEAR-TEST services not running:${failed:- none}"
 echo "PEAR-TEST DONE"

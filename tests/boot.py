@@ -57,6 +57,7 @@ def main():
         'reached the end of rc': 'PEAR-TEST DONE' in log,
         'kernel is PEAROS': 'PEAR-TEST ident: PEAROS' in log,
         'all modules loaded': 'PEAR-TEST module' in log and 'FAILED' not in log,
+        'devd and syslogd run': 'PEAR-TEST services not running: none' in log,
         'ssh-keygen works': 'PEAR-TEST ssh-keygen: ok' in log,
         'no panic': 'panic:' not in log,
         'powered off by itself': off,
