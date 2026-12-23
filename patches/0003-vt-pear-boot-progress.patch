@@ -1,0 +1,360 @@
+vt: progress bar and prohibitory sign of the pearOS boot screen
+
+diff --git a/sys/conf/files b/sys/conf/files
+index b5270cf..8e167da 100644
+--- a/sys/conf/files
++++ b/sys/conf/files
+@@ -3438,6 +3438,7 @@ dev/vt/logo/logo_beastie.c	optional vt splash
+ dev/vt/vt_buf.c			optional vt
+ dev/vt/vt_consolectl.c		optional vt
+ dev/vt/vt_core.c		optional vt
++dev/vt/vt_pear.c		optional vt
+ dev/vt/vt_cpulogos.c		optional vt splash
+ dev/vt/vt_font.c		optional vt
+ dev/vt/vt_sysmouse.c		optional vt
+diff --git a/sys/dev/vt/hw/fb/vt_fb.c b/sys/dev/vt/hw/fb/vt_fb.c
+index 87d0595..400f290 100644
+--- a/sys/dev/vt/hw/fb/vt_fb.c
++++ b/sys/dev/vt/hw/fb/vt_fb.c
+@@ -30,6 +30,9 @@
+ 
+ #include <sys/cdefs.h>
+ #include <sys/param.h>
++#include <sys/linker.h>
++#include <sys/reboot.h>
++#include <machine/metadata.h>
+ #include <sys/systm.h>
+ #include <sys/malloc.h>
+ #include <sys/queue.h>
+@@ -507,6 +510,21 @@ vt_fb_init_colors(struct fb_info *info)
+ 	}
+ }
+ 
++static bool
++vt_fb_loader_splash(void)
++{
++	static bool done;
++	caddr_t kmdp;
++
++	if (done || (boothowto & RB_MUTE) == 0)
++		return (false);
++	done = true;	/* only the first driver: a later one may have another mode */
++	kmdp = preload_search_by_type("elf kernel");
++	if (kmdp == NULL)
++		kmdp = preload_search_by_type("elf64 kernel");
++	return (MD_FETCH(kmdp, MODINFOMD_SPLASH, void *) != NULL);
++}
++
+ int
+ vt_fb_init(struct vt_device *vd)
+ {
+@@ -543,8 +561,12 @@ vt_fb_init(struct vt_device *vd)
+ 			bg |= TC_LIGHT;
+ 		c = bg;
+ 	}
+-	/* Clear the screen. */
+-	vd->vd_driver->vd_blank(vd, c);
++	/*
++	 * Clear the screen; not when the loader has drawn the boot screen that the splash is about to draw again
++	 * (pearOS: no flicker at the hand off).
++	 */
++	if (!vt_fb_loader_splash())
++		vd->vd_driver->vd_blank(vd, c);
+ 
+ 	/* Wakeup screen. KMS need this. */
+ 	vt_fb_postswitch(vd);
+diff --git a/sys/dev/vt/vt.h b/sys/dev/vt/vt.h
+index 4abe99e..f725149 100644
+--- a/sys/dev/vt/vt.h
++++ b/sys/dev/vt/vt.h
+@@ -462,6 +462,11 @@ void	vt_winsize(struct vt_device *, struct vt_font *, struct winsize *);
+ 
+ extern int vt_draw_logo_cpus;
+ extern int vt_splash_cpu;
++
++/* the boot screen of pearOS, vt_pear.c */
++extern bool vt_pear_failed;
++void vt_pear_splash(struct vt_device *);
++void vt_pear_fail(void);
+ extern int vt_splash_ncpu;
+ extern int vt_splash_cpu_style;
+ extern int vt_splash_cpu_duration;
+diff --git a/sys/dev/vt/vt_core.c b/sys/dev/vt/vt_core.c
+index 5b4be11..d6c93b2 100644
+--- a/sys/dev/vt/vt_core.c
++++ b/sys/dev/vt/vt_core.c
+@@ -1700,6 +1700,7 @@ vtterm_splash(struct vt_device *vd)
+ 			    left, top);
+ 		}
+ 		vd->vd_flags |= VDF_SPLASH;
++		vt_pear_splash(vd);
+ 	}
+ }
+ #endif
+@@ -1926,7 +1927,7 @@ vtterm_cngetc(struct terminal *tm)
+ 		return (*vw->vw_kbdsq++);
+ 
+ 	/* Make sure the splash screen is not there. */
+-	if (vd->vd_flags & VDF_SPLASH) {
++	if ((vd->vd_flags & VDF_SPLASH) && !vt_pear_failed) {
+ 		/* Remove splash */
+ 		vd->vd_flags &= ~VDF_SPLASH;
+ 		/* Mark screen as invalid to force update */
+@@ -1949,6 +1950,12 @@ vtterm_cngetc(struct terminal *tm)
+ 	if (c & RELKEY)
+ 		return (-1);
+ 
++	/* pearOS: a key leaves the prohibitory sign, the text is drawn at the next call */
++	if (vt_pear_failed && c != NOKEY && c != ERRKEY) {
++		vt_pear_failed = false;
++		return (-1);
++	}
++
+ 	if (vw->vw_flags & VWF_SCROLL) {
+ 		vt_scrollmode_kbdevent(vw, c, 1/* Console mode */);
+ 		vt_flush(vd);
+diff --git a/sys/dev/vt/vt_pear.c b/sys/dev/vt/vt_pear.c
+new file mode 100644
+index 0000000..d0c59cb
+--- /dev/null
++++ b/sys/dev/vt/vt_pear.c
+@@ -0,0 +1,197 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026, pearOS BSD contributors
++ *
++ * The boot screen of pearOS after loader.efi: the progress bar under the logo goes on, and the prohibitory sign when no root file
++ * system can be mounted.  Geometry and pace are those of xnu (osfmk/console/video_console.c): a bar of 234x6 (x2 on HiDPI) at 94 % of
++ * the height minus 34 points, moved eight times a second.  loader.efi passes the part of the bar that is left to the kernel in
++ * kern.vt.pear.start and kern.vt.pear.end (of 1024; the upper half belongs to user space); without them nothing is drawn.
++ */
++
++#include <sys/cdefs.h>
++#include "opt_splash.h"
++
++#include <sys/param.h>
++#include <sys/systm.h>
++#include <sys/callout.h>
++#include <sys/kernel.h>
++#include <sys/reboot.h>
++
++#include <dev/vt/vt.h>
++
++#ifdef DEV_SPLASH
++
++#define	METER_MAX	1024
++#define	METER_POS_END	512	/* steps of xnu's kernel meter */
++#define	BAR_W		234
++#define	BAR_H		6
++#define	TRACK_GREY	38
++#define	FILL_GREY	212
++#define	SIGN_D		93
++
++static struct vt_device *pear_vd;
++static struct callout pear_callout;
++static uint32_t pear_count;
++static int pear_start, pear_end, pear_drawn;
++static bool pear_timer;
++bool vt_pear_failed;
++static uint8_t pear_buf[BAR_W * 2 * BAR_H * 2 * 4];
++static uint8_t pear_sign[SIGN_D * 2 * SIGN_D * 2 * 4];
++
++/* coverage (0..16) of a pixel by a bar of width w with round ends; in eighths of a pixel */
++static int
++cover(int x, int y, int w, int h)
++{
++	int sx, sy, n = 0, r = h * 4;
++
++	for (sy = 0; sy < 4; sy++) {
++		for (sx = 0; sx < 4; sx++) {
++			int px = x * 8 + 2 * sx + 1, py = y * 8 + 2 * sy + 1;
++			int dx = 0, dy = py - r;
++
++			if (px < r)
++				dx = r - px;
++			else if (px > w * 8 - r)
++				dx = px - (w * 8 - r);
++			if (px >= 0 && px <= w * 8 && (dx == 0 || dx * dx + dy * dy <= r * r))
++				n++;
++		}
++	}
++	return (n);
++}
++
++static void
++put(uint8_t *p, int grey)
++{
++
++	p[0] = p[1] = p[2] = grey;
++	p[3] = 0xff;
++}
++
++static void
++draw_bar(struct vt_device *vd, int value)
++{
++	int s = vd->vd_width >= 2560 ? 2 : 1, w = BAR_W * s, h = BAR_H * s;
++	int fill = (w * value) / METER_MAX, x, y;
++
++	if (vd->vd_driver->vd_bitblt_argb == NULL || vd->vd_width < (u_int)w)
++		return;
++	for (y = 0; y < h; y++) {
++		for (x = 0; x < w; x++) {
++			int c = cover(x, y, w, h);
++			int f = x < fill ? cover(x, y, fill < h ? h : fill, h) : 0;
++
++			put(&pear_buf[(y * w + x) * 4], (TRACK_GREY * (c - f) + FILL_GREY * f) / 16);
++		}
++	}
++	vd->vd_driver->vd_bitblt_argb(vd, vd->vd_curwindow, pear_buf, w, h,
++	    (vd->vd_width - w) / 2, (vd->vd_height * 94) / 100 - 34 * s - h / 2);
++}
++
++static bool
++showing(struct vt_device *vd)
++{
++
++	return ((vd->vd_flags & VDF_SPLASH) != 0 && vd->vd_curwindow != NULL &&
++	    (vd->vd_curwindow->vw_flags & VWF_GRAPHICS) == 0 && !vt_pear_failed);
++}
++
++static void
++pear_tick(void *arg __unused)
++{
++	static const uint16_t incr[8] = { 10000, 10000, 8192, 4096, 2048, 384, 384, 64 };
++	struct vt_device *vd = pear_vd;
++	int pos;
++
++	if (vd == NULL || !showing(vd))
++		return;
++	pos = pear_count >> 13;
++	if (pos > METER_POS_END)
++		pos = METER_POS_END;
++	pear_drawn = pear_start + pos * (pear_end - pear_start) / METER_POS_END;
++	draw_bar(vd, pear_drawn);
++	if (pos < METER_POS_END) {
++		pear_count += incr[(pos * 8) / METER_POS_END];
++		callout_reset(&pear_callout, hz / 8, pear_tick, NULL);
++	}
++}
++
++/* called each time vt(4) has drawn the logo (the first screen, and every new frame buffer driver) */
++void
++vt_pear_splash(struct vt_device *vd)
++{
++	static bool parsed;
++
++	if (!parsed) {
++		parsed = true;
++		if (!getenv_int("kern.vt.pear.start", &pear_start) || !getenv_int("kern.vt.pear.end", &pear_end) ||
++		    pear_start < 0 || pear_end > METER_MAX || pear_end < pear_start)
++			pear_end = 0;
++		pear_drawn = pear_start;
++	}
++	if (pear_end == 0)
++		return;
++	pear_vd = vd;
++	draw_bar(vd, pear_drawn);
++	if (pear_timer)
++		callout_reset(&pear_callout, hz / 8, pear_tick, NULL);
++}
++
++/* the root file system cannot be mounted: xnu shows the sign "noroot" then */
++void
++vt_pear_fail(void)
++{
++	struct vt_device *vd = pear_vd;
++	int s, d, x, y, sx, sy;
++	int64_t ro, ri;
++
++	if (vd == NULL || vt_pear_failed || !showing(vd))
++		return;
++	vt_pear_failed = true;
++	callout_stop(&pear_callout);
++	s = vd->vd_width >= 2560 ? 2 : 1;
++	d = SIGN_D * s;
++	ro = d * 4;
++	ri = ro - d * 8 / 9;
++	for (y = 0; y < d; y++) {
++		for (x = 0; x < d; x++) {
++			int n = 0;
++
++			for (sy = 0; sy < 4; sy++) {
++				for (sx = 0; sx < 4; sx++) {
++					int64_t dx = x * 8 + 2 * sx + 1 - ro, dy = y * 8 + 2 * sy + 1 - ro;
++					int64_t r2 = dx * dx + dy * dy, t = (ro - ri) / 2;
++
++					if (r2 <= ro * ro && (r2 >= ri * ri || (dy - dx) * (dy - dx) <= 2 * t * t))
++						n++;
++				}
++			}
++			put(&pear_sign[(y * d + x) * 4], (160 * n) / 16);
++		}
++	}
++	vd->vd_driver->vd_blank(vd, TC_BLACK);
++	if (vd->vd_driver->vd_bitblt_argb != NULL)
++		vd->vd_driver->vd_bitblt_argb(vd, vd->vd_curwindow, pear_sign, d, d,
++		    (vd->vd_width - d) / 2, (vd->vd_height - d) / 2);
++}
++
++static void
++pear_start_timer(void *arg __unused)
++{
++
++	callout_init(&pear_callout, 1);
++	pear_timer = true;
++	if (pear_vd != NULL)
++		callout_reset(&pear_callout, hz / 8, pear_tick, NULL);
++}
++SYSINIT(vt_pear, SI_SUB_INT_CONFIG_HOOKS, SI_ORDER_ANY, pear_start_timer, NULL);
++
++#else
++
++void
++vt_pear_fail(void)
++{
++}
++
++#endif
+diff --git a/sys/kern/vfs_mountroot.c b/sys/kern/vfs_mountroot.c
+index b78eeaf..171e022 100644
+--- a/sys/kern/vfs_mountroot.c
++++ b/sys/kern/vfs_mountroot.c
+@@ -38,6 +38,7 @@
+  */
+ 
+ #include "opt_rootdevname.h"
++#include "opt_syscons.h"
+ 
+ #include <sys/cdefs.h>
+ #include <sys/param.h>
+@@ -127,6 +128,12 @@ enum rh_flags {
+ static enum action root_mount_onfail = A_CONTINUE;
+ 
+ static int root_mount_mddev;
++
++#ifdef DEV_VT
++void vt_pear_fail(void);
++#else
++#define	vt_pear_fail()
++#endif
+ static int root_mount_complete;
+ 
+ /* By default wait up to 3 seconds for devices to appear. */
+@@ -544,6 +551,8 @@ parse_dir_ask(char **conf)
+ 	printf("  .               Yield 1 second (for background tasks)\n");
+ 	printf("  <empty line>    Abort manual input\n");
+ 
++	vt_pear_fail();
++
+ 	do {
+ 		error = EINVAL;
+ 		printf("\nmountroot> ");
+@@ -873,6 +882,7 @@ vfs_mountroot_parse(struct sbuf *sb, struct mount *mpdevfs)
+ 	/*
+ 	 * We failed to mount (a new) root.
+ 	 */
++	vt_pear_fail();	/* pearOS: a muted boot shows the prohibitory sign; a key shows the text */
+ 	switch (root_mount_onfail) {
+ 	case A_CONTINUE:
+ 		break;
