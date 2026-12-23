@@ -4,6 +4,8 @@ Fails when something is missing that is not on the list of things the image buil
 import re, subprocess, sys
 
 REMOVABLE = [
+    # FreeBSD's kernel.txz has the empty directories of its debug files
+    r'usr(/lib)?$',
     r'usr/lib32(/|$)', r'libexec/ld-elf32', r'usr/libexec/ld-elf32', r'usr/bin/ldd32$', r'(var/db/etcupdate/current/)?etc/mtree/BSD\.lib32\.dist$',
     r'usr/tests(/|$)', r'usr/share/(examples|doc|man)(/|$)', r'usr/share/openssl/man(/|$)',
     r'usr/lib/clang(/|$)', r'usr/lib/debug(/|$)',
