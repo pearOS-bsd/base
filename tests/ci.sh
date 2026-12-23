@@ -22,3 +22,6 @@ for d in $M/darwinator $M/clevo_dchu $M/drm/virtio_gpu; do
 done
 sh tests/mkimage.sh "$OUT" "$OUT/boot-test.img" $M/darwinator/darwinator.ko $M/clevo_dchu/clevo_dchu.ko $M/drm/virtio_gpu/virtio_gpu.ko
 xz -T0 -2 "$OUT/boot-test.img"
+# the image for the test of the boot screen (tests/bootscreen.py)
+sh tests/mkbootimg.sh "$OUT" "$OUT/screen-test.img"
+xz -T0 -2 "$OUT/screen-test.img"

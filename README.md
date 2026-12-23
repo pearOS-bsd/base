@@ -28,4 +28,12 @@ On FreeBSD 14.5, as root, about 10 GB of disk. Nothing is installed on the machi
 CI (`.github/workflows/build.yml`) builds and boots every push. To publish: set `BASE_TAG` in `freebsd.conf`, push the tag with the same name,
 then copy the new `SHA256SUMS` to `data/base.sha256` of `pearOS-bsd/iso`.
 
+## The boot screen
+
+`loader.efi` and vt(4) boot as an Intel Mac does (black, logo, progress bar, Shift / Cmd-V / Cmd-S / Cmd-R, NVRAM boot-args):
+patches 0002 and 0003, [development/BOOT.md](https://github.com/pearOS-bsd/docs/blob/main/development/BOOT.md).
+
+    sh tests/mkbootimg.sh OUT boot.img            # on FreeBSD
+    python3 tests/bootscreen.py boot.img shots    # QEMU + OVMF, every key; screen shots in shots/
+
 Details: [development/BASE.md](https://github.com/pearOS-bsd/docs/blob/main/development/BASE.md).

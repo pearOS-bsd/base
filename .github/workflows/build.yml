@@ -51,7 +51,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -64,6 +64,10 @@ jobs:
           [ -e /dev/kvm ] && sudo chmod 666 /dev/kvm
           xz -d out/boot-test.img.xz
           python3 tests/boot.py out/boot-test.img patches/0001-vt-pear-boot-logo.patch shots
+      - name: The boot screen and its keys
+        run: |
+          xz -d out/screen-test.img.xz
+          python3 tests/bootscreen.py out/screen-test.img screens
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -71,6 +75,8 @@ jobs:
           path: |
             shots/serial.log
             shots/logo.ppm
+            screens/*/*.ppm
+            screens/*/serial.log
 
   release:
     needs: [build, boot-test]
