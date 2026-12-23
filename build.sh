@@ -42,6 +42,8 @@ step buildworld $MK -j"$JOBS" buildworld
 step buildkernel $MK -j"$JOBS" buildkernel KERNCONF=PEAROS
 chflags -R noschg "$STAGE" 2>/dev/null || true; rm -rf "$STAGE"; mkdir -p "$STAGE" "$STAGE.pkg"
 step distributeworld $MK distributeworld DISTDIR="$STAGE" DB_FROM_SRC=yes
+# as release/Makefile does for base.txz: the reference copy of /etc for etcupdate(8)
+step etcupdate sh "$SRC/usr.sbin/etcupdate/etcupdate.sh" extract -B -m make -M "TARGET=$TARGET TARGET_ARCH=$TARGET_ARCH SRCCONF=$HERE/src.conf __MAKE_CONF=/dev/null SRC_ENV_CONF=/dev/null" -s "$SRC" -d "$STAGE/base/var/db/etcupdate" -L /dev/stdout
 step distributekernel $MK distributekernel KERNCONF=PEAROS DISTDIR="$STAGE" DB_FROM_SRC=yes
 rm -f "$STAGE.pkg"/*
 step packageworld $MK packageworld DISTDIR="$STAGE" PACKAGEDIR="$STAGE.pkg"

@@ -4,9 +4,13 @@ Fails when something is missing that is not on the list of things the image buil
 import re, subprocess, sys
 
 REMOVABLE = [
-    r'usr/lib32(/|$)', r'libexec/ld-elf32', r'usr/libexec/ld-elf32',
+    r'usr/lib32(/|$)', r'libexec/ld-elf32', r'usr/libexec/ld-elf32', r'usr/bin/ldd32$', r'etc/mtree/BSD\.lib32\.dist$',
     r'usr/tests(/|$)', r'usr/share/(examples|doc|man)(/|$)', r'usr/share/openssl/man(/|$)',
     r'usr/lib/clang(/|$)', r'usr/lib/debug(/|$)',
+    # parts of the compiler: its libraries, and the tools that are names of llvm programs
+    r'usr/lib/libprivate(clang|llvm|lldb)\.so(\.\d+)?$', r'usr/bin/(objdump|gcov|c\+\+filt)$',
+    # FreeBSD updates its CA roots in patch releases; our source is newer than the release we compare with
+    r'usr/share/certs/(trusted|untrusted)/', r'etc/ssl/(certs|untrusted)/',
     r'usr/bin/(clang[^/]*|lld[^/]*|ld\.lld|ld|llvm-[^/]*|lldb[^/]*|cc|c\+\+|cpp|CC)$',
 ]
 
