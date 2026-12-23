@@ -37,7 +37,7 @@ done
 failed=""; for s in devd syslogd; do pgrep -q -x $s || failed="$failed $s"; done
 echo "PEAR-TEST ssh-keygen: $(ssh-keygen -q -t ed25519 -N '' -f /tmp/k && echo ok)"
 echo "PEAR-TEST services not running:${failed:- none}"
-if [ -x /root/macho ]; then echo "PEAR-TEST macho: $(/root/macho) $?"; fi
+if [ -x /root/macho ]; then out=$(/root/macho); st=$?; echo "PEAR-TEST macho: $out $st"; fi
 echo "PEAR-TEST fallback: $([ -f /boot/kernel.old/kernel ] && echo present)"
 echo "PEAR-TEST DONE"
 (sleep 20; shutdown -p now) >/dev/null 2>&1 &
