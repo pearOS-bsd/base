@@ -1,0 +1,6 @@
+# The pearOS kernel: GENERIC of the same architecture, under our name.  Options that pearOS needs are added here, never by editing GENERIC.
+# build.sh copies this file to sys/<arch>/conf/PEAROS of the FreeBSD tree.
+include GENERIC
+ident   PEAROS
+# the boot logo of vt(4) is ours (patches/0001-vt-pear-boot-logo.patch); it is drawn by "device splash", which GENERIC has
+device  splash

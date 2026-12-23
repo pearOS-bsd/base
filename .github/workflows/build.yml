@@ -1,0 +1,114 @@
+name: build
+
+# base.txz / kernel.txz / src.txz from FreeBSD source; the amd64 result is booted in QEMU.  A tag (the BASE_TAG of freebsd.conf) publishes them as a release.
+on:
+  push:
+    branches: [main, 'feat/**']
+    tags: ['*']
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    continue-on-error: ${{ matrix.target == 'arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build on FreeBSD 14.5
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.5"
+          usesh: true
+          mem: 12288
+          copyback: true
+          prepare: |
+            pkg install -y git-lite python3
+          run: |
+            set -e
+            df -h /var/tmp; sysctl -n hw.ncpu
+            TARGET=${{ matrix.target }} OUT="$PWD/out" sh build.sh
+            cp /var/tmp/pearos-base/*.log out/ && xz -f out/*.log
+            . ./freebsd.conf
+            if [ ${{ matrix.target }} = amd64 ]; then
+              for s in base kernel; do
+                fetch -q -o /var/tmp/official-$s.txz https://download.freebsd.org/releases/amd64/$FREEBSD_RELEASE/$s.txz
+                python3 tests/check-contents.py /var/tmp/official-$s.txz out/$s-amd64.txz out/contents-$s.txt
+              done
+              # the kernel modules the image adds are built against our src.txz, as iso/build.sh does it
+              M=/var/tmp/modules; mkdir -p $M/sys $M/drm
+              tar -xf out/src-amd64.txz -C $M/sys
+              fetch -q -o - https://github.com/freebsd/drm-kmod/archive/refs/heads/6.1-lts.tar.gz | tar -xzf - -C $M/drm --strip-components=1
+              git clone -q --depth 1 https://github.com/pearOS-bsd/darwinator $M/darwinator
+              git clone -q --depth 1 https://github.com/pearOS-bsd/clevo_wmi $M/clevo_dchu
+              git clone -q --depth 1 https://github.com/pearOS-bsd/virtio $M/drm/virtio_gpu
+              for d in $M/darwinator $M/clevo_dchu $M/drm/virtio_gpu; do (cd $d && make SYSDIR=$M/sys/usr/src/sys > build.log 2>&1) || { tail -30 $d/build.log; exit 1; }; done
+              sh tests/mkimage.sh "$PWD/out" "$PWD/out/boot-test.img" $M/darwinator/darwinator.ko $M/clevo_dchu/clevo_dchu.ko $M/drm/virtio_gpu/virtio_gpu.ko
+              xz -T0 -2 out/boot-test.img
+            fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: base-${{ matrix.target }}
+          path: out
+          if-no-files-found: warn
+
+  boot-test:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: base-amd64
+          path: out
+      - name: Boot it
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf
+          [ -e /dev/kvm ] && sudo chmod 666 /dev/kvm
+          xz -d out/boot-test.img.xz
+          python3 tests/boot.py out/boot-test.img patches/0001-vt-pear-boot-logo.patch shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boot-test
+          path: |
+            shots/serial.log
+            shots/logo.ppm
+
+  release:
+    needs: [build, boot-test]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: base-*
+          merge-multiple: true
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./freebsd.conf
+          [ "$GITHUB_REF_NAME" = "$BASE_TAG" ] || { echo "the tag is not BASE_TAG of freebsd.conf"; exit 1; }
+          cat out/SHA256SUMS-* > out/SHA256SUMS
+          (cd out && sha256sum -c SHA256SUMS)
+          gh release create "$BASE_TAG" out/*.txz out/SHA256SUMS out/buildinfo-*.txt out/contents-*.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "pearOS base $BASE_TAG" --notes "base.txz, kernel.txz and src.txz (sys only) built from freebsd-src $FREEBSD_COMMIT ($FREEBSD_RELEASE-p$FREEBSD_PATCHLEVEL) with the patches, src.conf and kernel config of this tag. See PROVENANCE.md for the licences."
