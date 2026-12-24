@@ -80,7 +80,7 @@ index 4abe99e..f725149 100644
  extern int vt_splash_cpu_style;
  extern int vt_splash_cpu_duration;
 diff --git a/sys/dev/vt/vt_core.c b/sys/dev/vt/vt_core.c
-index 5b4be11..f337770 100644
+index 5b4be11..7ddde88 100644
 --- a/sys/dev/vt/vt_core.c
 +++ b/sys/dev/vt/vt_core.c
 @@ -126,7 +126,7 @@ static const struct terminal_class vt_termclass = {
@@ -92,7 +92,21 @@ index 5b4be11..f337770 100644
      "vt(9) parameters");
  static VT_SYSCTL_INT(enable_altgr, 1, "Enable AltGr key (Do not assume R.Alt as Alt)");
  static VT_SYSCTL_INT(enable_bell, 0, "Enable bell");
-@@ -1700,6 +1700,7 @@ vtterm_splash(struct vt_device *vd)
+@@ -876,6 +876,13 @@ vt_processkey(keyboard_t *kbd, struct vt_device *vd, int c)
+ 	struct vt_window *vw = vd->vd_curwindow;
+ 
+ 	random_harvest_queue(&c, sizeof(c), RANDOM_KEYBOARD);
++
++	/* pearOS: a key leaves the prohibitory sign (the keyboard is attached: its events come here) */
++	if (vt_pear_failed) {
++		if (!(c & RELKEY))
++			vt_pear_failed = false;
++		return (0);
++	}
+ #if VT_ALT_TO_ESC_HACK
+ 	if (c & RELKEY) {
+ 		switch (c & ~RELKEY) {
+@@ -1700,6 +1707,7 @@ vtterm_splash(struct vt_device *vd)
  			    left, top);
  		}
  		vd->vd_flags |= VDF_SPLASH;
@@ -100,7 +114,7 @@ index 5b4be11..f337770 100644
  	}
  }
  #endif
-@@ -1926,7 +1927,7 @@ vtterm_cngetc(struct terminal *tm)
+@@ -1926,7 +1934,7 @@ vtterm_cngetc(struct terminal *tm)
  		return (*vw->vw_kbdsq++);
  
  	/* Make sure the splash screen is not there. */
@@ -109,7 +123,7 @@ index 5b4be11..f337770 100644
  		/* Remove splash */
  		vd->vd_flags &= ~VDF_SPLASH;
  		/* Mark screen as invalid to force update */
-@@ -1949,6 +1950,12 @@ vtterm_cngetc(struct terminal *tm)
+@@ -1949,6 +1957,12 @@ vtterm_cngetc(struct terminal *tm)
  	if (c & RELKEY)
  		return (-1);
  
@@ -124,10 +138,10 @@ index 5b4be11..f337770 100644
  		vt_flush(vd);
 diff --git a/sys/dev/vt/vt_pear.c b/sys/dev/vt/vt_pear.c
 new file mode 100644
-index 0000000..30648c7
+index 0000000..158c339
 --- /dev/null
 +++ b/sys/dev/vt/vt_pear.c
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,398 @@
 +/*-
 + * SPDX-License-Identifier: BSD-2-Clause
 + *
@@ -151,6 +165,7 @@ index 0000000..30648c7
 +#include <sys/param.h>
 +#include <sys/systm.h>
 +#include <sys/callout.h>
++#include <sys/cons.h>
 +#include <sys/kernel.h>
 +#include <sys/reboot.h>
 +#include <sys/linker.h>
@@ -174,6 +189,7 @@ index 0000000..30648c7
 +extern unsigned int vt_logo_width, vt_logo_height;
 +extern unsigned char vt_logo_image[];
 +SYSCTL_DECL(_kern_vt);
++extern int cn_mute;		/* kern_cons.c */
 +
 +#define	METER_MAX	1024
 +#define	METER_POS_END	512	/* steps of xnu's kernel meter */
@@ -376,6 +392,17 @@ index 0000000..30648c7
 +		vd->vd_driver->vd_bitblt_argb(vd, vd->vd_curwindow, pear_sign, d, d,
 +		    (vd->vd_width - d) / 2, (vd->vd_height - d) / 2);
 +	draw_line(vd, "pearos.xyz/bsd", (vd->vd_height + d) / 2 + 24 * s);
++
++	/* as on a Mac the sign stays; a key then shows what happened (the mute is lifted so that the keyboard is read) */
++	cn_mute = 0;
++	boothowto &= ~RB_MUTE;
++	terminal_mute(vd->vd_curwindow->vw_terminal, 0);
++	while (vt_pear_failed) {
++		(void)cncheckc();
++		pause("pearno", hz / 10);
++	}
++	(void)cncheckc();	/* vt(4) drops the splash and draws the text */
++	printf("\nmountroot: no root file system could be mounted\n");
 +}
 +
 +static bool pear_install;
@@ -3512,8 +3539,21 @@ index 0000000..ec0652e
 +	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 +	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 +};
+diff --git a/sys/kern/kern_cons.c b/sys/kern/kern_cons.c
+index 57d33b8..7f92353 100644
+--- a/sys/kern/kern_cons.c
++++ b/sys/kern/kern_cons.c
+@@ -93,7 +93,7 @@ int	cons_avail_mask = 0;	/* Bit mask. Each registered low level console
+ 				 * this bit cleared.
+ 				 */
+ 
+-static int cn_mute;
++int cn_mute;		/* pearOS: vt(4) lifts the mute when a key leaves the prohibitory sign */
+ SYSCTL_INT(_kern, OID_AUTO, consmute, CTLFLAG_RW, &cn_mute, 0,
+     "State of the console muting");
+ 
 diff --git a/sys/kern/vfs_mountroot.c b/sys/kern/vfs_mountroot.c
-index b78eeaf..171e022 100644
+index b78eeaf..8b4dcad 100644
 --- a/sys/kern/vfs_mountroot.c
 +++ b/sys/kern/vfs_mountroot.c
 @@ -38,6 +38,7 @@
@@ -3546,11 +3586,11 @@ index b78eeaf..171e022 100644
  	do {
  		error = EINVAL;
  		printf("\nmountroot> ");
-@@ -873,6 +882,7 @@ vfs_mountroot_parse(struct sbuf *sb, struct mount *mpdevfs)
- 	/*
- 	 * We failed to mount (a new) root.
- 	 */
-+	vt_pear_fail();	/* pearOS: a muted boot shows the prohibitory sign; a key shows the text */
- 	switch (root_mount_onfail) {
+@@ -877,6 +886,7 @@ vfs_mountroot_parse(struct sbuf *sb, struct mount *mpdevfs)
  	case A_CONTINUE:
  		break;
+ 	case A_PANIC:
++		vt_pear_fail();
+ 		panic("mountroot: unable to (re-)mount root.");
+ 		/* NOTREACHED */
+ 	case A_RETRY:
