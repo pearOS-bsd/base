@@ -30,9 +30,23 @@ if [ "$(cat "$SRC/.pearos-commit" 2>/dev/null)" != "$FREEBSD_COMMIT" ]; then
 fi
 cp "$HERE/conf/PEAROS" "$SRC/sys/$TARGET/conf/PEAROS"
 
+# darwinator into the source tree.  Every file gets the prefix dw_: objects are named after their sources and the kernel has a syscalls.o of its own.
+DW="$SRC/sys/compat/darwinator"
+if [ "$(cat "$DW/.pearos-commit" 2>/dev/null)" != "$DARWINATOR_COMMIT" ]; then
+	rm -rf "$WORK/darwinator" "$DW"; mkdir -p "$WORK/darwinator" "$DW"
+	git -C "$WORK/darwinator" init -q
+	git -C "$WORK/darwinator" fetch -q --depth 1 "$DARWINATOR_GIT" "$DARWINATOR_COMMIT"
+	git -C "$WORK/darwinator" -c advice.detachedHead=false checkout -q FETCH_HEAD
+	cp -R "$WORK/darwinator/src/." "$DW/"
+	(cd "$DW" && for f in *.c; do mv "$f" "dw_$f"; done)
+	echo "$DARWINATOR_COMMIT" > "$DW/.pearos-commit"
+fi
+case "$TARGET" in amd64) other=aarch64 ;; *) other=amd64 ;; esac
+(cd "$DW" && for f in dw_*.c; do [ "$f" = "dw_darwin_$other.c" ] || echo "compat/darwinator/$f standard"; done) > "$DW/files.darwinator"
+
 export MAKEOBJDIRPREFIX="$OBJ"
 MK="make -C $SRC SRCCONF=$HERE/src.conf __MAKE_CONF=/dev/null SRC_ENV_CONF=/dev/null TARGET=$TARGET TARGET_ARCH=$TARGET_ARCH"
-{ echo "release: $FREEBSD_RELEASE-p$FREEBSD_PATCHLEVEL"; echo "freebsd-src: $FREEBSD_COMMIT"; echo "target: $TARGET"; echo "builder: $(uname -r), $(sysctl -n hw.ncpu) CPUs, -j$JOBS"; } > "$INFO"
+{ echo "release: $FREEBSD_RELEASE-p$FREEBSD_PATCHLEVEL"; echo "freebsd-src: $FREEBSD_COMMIT"; echo "target: $TARGET"; echo "darwinator: $DARWINATOR_COMMIT"; echo "builder: $(uname -r), $(sysctl -n hw.ncpu) CPUs, -j$JOBS"; } > "$INFO"
 step() {	# name, command...: run, log, record the time
 	name=$1; shift; t0=$(date +%s); echo "== $name"
 	"$@" > "$WORK/$name-$TARGET.log" 2>&1 || { tail -80 "$WORK/$name-$TARGET.log"; grep -nE '^\*\*\*|error:' "$WORK/$name-$TARGET.log" | head -20; exit 1; }
@@ -46,6 +60,12 @@ step distributeworld $MK distributeworld DISTDIR="$STAGE" DB_FROM_SRC=yes
 step mergemaster sh "$SRC/release/scripts/mm-mtree.sh" -m "$SRC" -F "TARGET=$TARGET TARGET_ARCH=$TARGET_ARCH SRCCONF=$HERE/src.conf __MAKE_CONF=/dev/null SRC_ENV_CONF=/dev/null" -D "$STAGE/base"
 step etcupdate sh "$SRC/usr.sbin/etcupdate/etcupdate.sh" extract -B -m make -M "TARGET=$TARGET TARGET_ARCH=$TARGET_ARCH SRCCONF=$HERE/src.conf __MAKE_CONF=/dev/null SRC_ENV_CONF=/dev/null" -s "$SRC" -d "$STAGE/base/var/db/etcupdate" -L /dev/stdout
 step distributekernel $MK distributekernel KERNCONF=PEAROS DISTDIR="$STAGE" DB_FROM_SRC=yes
+# the fallback in /boot/kernel.old: the same source as GENERIC, without darwinator (load it as a module).  Its modules are the ones of
+# /boot/kernel (same ABI), as hard links, so it costs one kernel file.
+step buildfallback $MK -j"$JOBS" buildkernel KERNCONF=GENERIC NO_MODULES=yes
+mkdir -p "$STAGE/kernel/boot/kernel.old"
+install -m 555 "$OBJ$SRC/$TARGET.$TARGET_ARCH/sys/GENERIC/kernel" "$STAGE/kernel/boot/kernel.old/kernel"
+for m in "$STAGE/kernel/boot/kernel"/*.ko "$STAGE/kernel/boot/kernel/linker.hints"; do ln "$m" "$STAGE/kernel/boot/kernel.old/"; done
 rm -f "$STAGE.pkg"/*
 step packageworld $MK packageworld DISTDIR="$STAGE" PACKAGEDIR="$STAGE.pkg"
 step packagekernel $MK packagekernel KERNCONF=PEAROS DISTDIR="$STAGE" PACKAGEDIR="$STAGE.pkg"

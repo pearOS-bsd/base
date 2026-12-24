@@ -20,7 +20,8 @@ for d in $M/darwinator $M/clevo_dchu $M/drm/virtio_gpu; do
 	(cd $d && make SYSDIR=$M/sys/usr/src/sys > build.log 2>&1) || { tail -30 $d/build.log; exit 1; }
 	echo "module built: ${d##*/}"
 done
-sh tests/mkimage.sh "$OUT" "$OUT/boot-test.img" $M/darwinator/darwinator.ko $M/clevo_dchu/clevo_dchu.ko $M/drm/virtio_gpu/virtio_gpu.ko
+python3 $M/darwinator/tools/mkmacho.py --arch x86_64 --entry main -o $M/macho
+MACHO=$M/macho sh tests/mkimage.sh "$OUT" "$OUT/boot-test.img" $M/clevo_dchu/clevo_dchu.ko $M/drm/virtio_gpu/virtio_gpu.ko
 xz -T0 -2 "$OUT/boot-test.img"
 # the image for the test of the boot screen (tests/bootscreen.py)
 sh tests/mkbootimg.sh "$OUT" "$OUT/screen-test.img"

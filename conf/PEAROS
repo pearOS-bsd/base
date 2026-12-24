@@ -2,5 +2,9 @@
 # build.sh copies this file to sys/<arch>/conf/PEAROS of the FreeBSD tree.
 include GENERIC
 ident   PEAROS
+# Mach-O programs run from the first second: darwinator is built in.  build.sh puts its sources (the commit in freebsd.conf) under
+# sys/compat/darwinator and writes the file list; its own repository still builds it as a module for development.
+files   "../../compat/darwinator/files.darwinator"
+options P1003_1B_SEMAPHORES	# darwinator uses the POSIX semaphores (otherwise the sem module)
 # the boot logo of vt(4) is ours (patches/0001-vt-pear-boot-logo.patch); it is drawn by "device splash", which GENERIC has
 device  splash
