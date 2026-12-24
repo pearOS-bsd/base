@@ -288,8 +288,12 @@ def nvram(name, image, d):
     """boots, writes NVRAM, reboots and looks at the second boot"""
     vm, _ = run(image, d)
     for guid, var, value in NVRAM[name]:
-        # efivar(8) reads the value from standard input (its -f is not implemented for writing)
-        vm.type("printf '%%s' '%s' | efivar -w -n %s-%s && echo WRI''TTEN\n" % (value, guid, var))
+        # efivar(8) reads the value from standard input (its -f is not implemented for writing); in pieces, as a long line
+        # does not survive the terminal
+        shell(vm, "rm -f /tmp/v")
+        for j in range(0, len(value), 40):
+            shell(vm, "printf '%%s' '%s' >> /tmp/v" % value[j:j + 40])
+        vm.type("efivar -w -n %s-%s < /tmp/v && echo WRI''TTEN\n" % (guid, var))
         for _ in range(100):
             time.sleep(0.2)
             if 'WRITTEN' in vm.log():
