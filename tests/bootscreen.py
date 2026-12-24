@@ -51,7 +51,7 @@ class VM:
             fw = ['-drive', 'if=pflash,format=raw,readonly=on,file=' + code, '-drive', 'if=pflash,format=raw,file=' + v]
         self.q = subprocess.Popen(['qemu-system-x86_64', *accel, '-m', os.environ.get('MEM', '2048'), '-smp', '2', '-machine', 'q35', '-vga', 'std',
             '-display', 'none', *fw, '-drive', 'if=virtio,format=raw,snapshot=on,file=' + image, '-device', 'qemu-xhci', '-device', 'usb-kbd',
-            '-serial', 'unix:%s/serial,server=on,wait=off,logfile=%s/serial.log' % (d, d),
+            '-serial', 'unix:%s/serial,server=on,wait=off' % d,
             '-qmp', 'unix:%s/qmp,server=on,wait=off' % d, '-nic', 'none', *extra])
         self.sock = self._connect(os.path.join(d, 'qmp'))
         self.f = self.sock.makefile('rw')
@@ -59,6 +59,7 @@ class VM:
         self.cmd('qmp_capabilities')
         self.ser = self._connect(os.path.join(d, 'serial'))
         self.ser.setblocking(False)
+        self.serial = b''
     def _connect(self, path):
         for _ in range(100):
             try:
@@ -78,33 +79,37 @@ class VM:
     def keys(self, names, hold):
         self.cmd('send-key', keys=[{'type': 'qcode', 'data': k} for k in names], **{'hold-time': hold})
     def type(self, text):
-        self.drain()
+        self.log()
         self.ser.sendall(text.encode())
-    def drain(self):
+    def log(self):
+        """everything the serial line has said (kept here: the log file of QEMU repeats bytes when the socket is slow)"""
         try:
-            while self.ser.recv(65536):
-                pass
+            while True:
+                b = self.ser.recv(65536)
+                if not b:
+                    break
+                self.serial += b
         except OSError:
             pass
-    def log(self):
-        self.drain()
-        return open(os.path.join(self.d, 'serial.log'), errors='replace').read()
+        return self.serial.decode(errors='replace')
     def shot(self, name):
         p = os.path.abspath(os.path.join(self.d, name + '.ppm'))
         self.cmd('screendump', filename=p)
         return p
     def stop(self):
+        with open(os.path.join(self.d, 'serial.log'), 'w') as f:
+            f.write(self.log())
         self.q.kill()
         self.q.wait()
 
-def run(image, d, keys=None, until='PEAR-BOOT ', timeout=180, bios=False, vars_=None, hold_from=0.0, hold_for=12.0):
+def run(image, d, keys=None, until='root@:~', timeout=180, bios=False, vars_=None, hold_from=0.0, hold_for=12.0):
     """boots; returns (vm, list of (time, Screen))"""
     vm = VM(image, d, bios=bios, vars_=vars_)
     shots, t0, n, sent = [], time.time(), 0, None
     while time.time() - t0 < timeout:
         t = time.time() - t0
-        if keys and hold_from <= t < hold_from + hold_for and (sent is None or t - sent > 3.05):
-            vm.keys(keys, 3000)    # held long enough for the firmware's key repeat
+        if keys and hold_from <= t < hold_from + hold_for and (sent is None or t - sent > 0.8):
+            vm.keys(keys, 700)     # pressed again and again: the loader has about two seconds to see one
             sent = t
         try:
             s = Screen(vm.shot('s%03d' % n))
@@ -116,6 +121,8 @@ def run(image, d, keys=None, until='PEAR-BOOT ', timeout=180, bios=False, vars_=
         if until in vm.log():
             break
         time.sleep(0.15)
+    if until == 'root@:~' and until in vm.log():
+        shell(vm, 'cat /var/run/pear-boot')     # what rc.local found in the kernel's environment
     return vm, shots
 
 def keep(d, shots, **pick):
@@ -161,7 +168,7 @@ def scenario(name, image, d):
             keep(d, shots, early=bs[0][1] if bs else None, loading=bs[len(bs) // 2][1] if bs else None, kernel=last)
     else:
         keys = {'verbose': ['meta_l', 'v'], 'safe': ['shift'], 'single': ['meta_l', 's'], 'recovery': ['meta_l', 'r'], 'rescue': ['esc']}[name]
-        until = {'single': 'Enter full pathname of shell', 'rescue': 'Boot Multi user'}.get(name, 'PEAR-BOOT ')
+        until = {'single': 'or RETURN for /bin/sh', 'rescue': 'Boot Multi user'}.get(name, 'root@:~')
         vm, shots = run(image, d, keys=keys, until=until, timeout=90 if name == 'rescue' else 180, hold_for=12.0)
         time.sleep(3 if name != 'rescue' else 0.5)
         last = Screen(vm.shot('last'))
@@ -208,10 +215,10 @@ def sign(s):
     ring = all(100 < s.grey(cx + dx, cy + dy) < 200 for dx, dy in ((-42, 0), (42, 0), (0, -42), (0, 42), (0, 0), (-20, -20), (20, 20)))
     return ring and s.grey(cx + 20, cy - 20) < 24 and s.clean() and s.lit(cx - 60, cy + 66, cx + 60, cy + 90, 80) > 80
 
-def shell(vm, command):
+def shell(vm, command, since=0):
     """runs a command in the shell of the serial line and waits for it"""
     for _ in range(600):
-        if 'root@' in vm.log():
+        if 'root@:~' in vm.log()[since:]:
             break
         time.sleep(0.2)
     time.sleep(1)
@@ -257,15 +264,16 @@ def panic(image, d):
                 s = Screen(vm.shot('now'))
                 if dialog(s) and seen is None:
                     seen, shot = time.time(), s
-                    if how == 'key':
-                        vm.keys(['spc'], 200)
                 elif seen is not None and not dialog(s):
                     break
+                # the loader forgets what was typed before the dialog: press until it goes
+                if how == 'key' and seen is not None and time.time() - seen > 0.5:
+                    vm.keys(['spc'], 200)
             except (OSError, IndexError, ValueError):
                 pass
             time.sleep(0.2)
         gone = time.time() - seen if seen else 0
-        while time.time() - t0 < 240 and 'PEAR-BOOT ' not in vm.log()[mark:]:
+        while time.time() - t0 < 240 and 'root@:~' not in vm.log()[mark:]:
             time.sleep(0.5)
         checks['panic: the dialog on the next start'] = shot is not None
         if how == 'timeout':
@@ -273,15 +281,15 @@ def panic(image, d):
             keep(d, [], dialog=shot)
         else:
             checks['panic: a key ends it (%.1f s)' % gone] = 0 < gone < 6
-        checks['panic (%s): the system starts again' % how] = 'PEAR-BOOT ' in vm.log()[mark:]
+        checks['panic (%s): the system starts again' % how] = 'root@:~' in vm.log()[mark:]
     return checks, vm
 
 def nvram(name, image, d):
     """boots, writes NVRAM, reboots and looks at the second boot"""
     vm, _ = run(image, d)
-    shell(vm, 'true')
     for guid, var, value in NVRAM[name]:
-        vm.type("printf '%%s' '%s' > /tmp/v && efivar -w -A 7 -n %s-%s -f /tmp/v && echo WRI''TTEN\n" % (value, guid, var))
+        # efivar(8) reads the value from standard input (its -f is not implemented for writing)
+        vm.type("printf '%%s' '%s' | efivar -w -n %s-%s && echo WRI''TTEN\n" % (value, guid, var))
         for _ in range(100):
             time.sleep(0.2)
             if 'WRITTEN' in vm.log():
@@ -289,10 +297,16 @@ def nvram(name, image, d):
     mark = len(vm.log())
     written = 'WRITTEN' in vm.log()
     vm.type('shutdown -r now\n')
+    for _ in range(300):      # only what is printed after the machine began to go down counts
+        time.sleep(0.2)
+        if 'Shutdown NOW' in vm.log():
+            break
+    mark = len(vm.log())
     shots, t0 = [], time.time()
     fails = name in ('nokernel', 'noroot')
     mode = name.startswith('globe')
     while time.time() - t0 < 240:
+        vm.log()        # an unread serial line stops the guest
         try:
             s = Screen(vm.shot('now'))
             shots.append((time.time() - t0, s))
@@ -303,9 +317,11 @@ def nvram(name, image, d):
             break
         if mode and shots and globe(shots[-1][1], name == 'globe-warning'):
             break
-        if not fails and not mode and 'PEAR-BOOT ' in vm.log()[mark:]:
+        if not fails and not mode and 'root@:~' in vm.log()[mark:]:
             break
         time.sleep(0.2)
+    if not fails and not mode:
+        shell(vm, 'cat /var/run/pear-boot', mark)
     after = vm.log()[mark:]
     second = next((l[l.index('PEAR-BOOT '):] for l in after.splitlines() if 'PEAR-BOOT ' in l), '') + ' '
     last = shots[-1][1]

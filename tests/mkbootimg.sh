@@ -34,7 +34,7 @@ printf 'al.3wire:al=root:tc=3wire:\n' >> "$R/etc/gettytab"
 # no login on the screen: as in pearOS, where the window server takes it over, the boot screen stays
 sed -i '' 's|^\(ttyv[0-9].*\)onifexists|\1off|; s|^\(ttyv[0-9].*\)on |\1off |' "$R/etc/ttys"
 cat > "$R/etc/rc.local" <<'CONF'
-echo "PEAR-BOOT ident=$(uname -i) mute=$(kenv -q boot_mute) verbose=$(kenv -q boot_verbose) single=$(kenv -q boot_single) safe=$(kenv -q kern.safeboot) rescue=$(kenv -q wsbsd.rescue) args=$(kenv -q boot-args) debugtest=$(kenv -q pear.argtest) start=$(kenv -q kern.vt.pear.start)" > /dev/console
+echo "PEAR-BOOT ident=$(uname -i) mute=$(kenv -q boot_mute) verbose=$(kenv -q boot_verbose) single=$(kenv -q boot_single) safe=$(kenv -q kern.safeboot) rescue=$(kenv -q wsbsd.rescue) args=$(kenv -q boot-args) debugtest=$(kenv -q pear.argtest) start=$(kenv -q kern.vt.pear.start)" > /var/run/pear-boot
 CONF
 makefs -B little -o version=2 -o label=PEARBASE -b 10% -f 10% "$W/root.ufs" "$R" >/dev/null
 cp "$R/boot/loader.efi" "$W/esp/EFI/BOOT/BOOTX64.EFI"

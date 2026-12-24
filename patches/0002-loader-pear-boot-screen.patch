@@ -2042,10 +2042,10 @@ index 0000000..7230bda
 +};
 diff --git a/stand/efi/loader/pear_boot.c b/stand/efi/loader/pear_boot.c
 new file mode 100644
-index 0000000..02ad388
+index 0000000..4f30d16
 --- /dev/null
 +++ b/stand/efi/loader/pear_boot.c
-@@ -0,0 +1,694 @@
+@@ -0,0 +1,700 @@
 +/*-
 + * SPDX-License-Identifier: BSD-2-Clause
 + *
@@ -2098,6 +2098,7 @@ index 0000000..02ad388
 +static uint64_t load_total, load_done;
 +static int meter_start, meter_end = METER_KERNEL, meter_drawn = -1;
 +static bool meter_on;
++static unsigned int strokes, states;	/* for the report on the serial line */
 +static bool cmd_down;		/* the Command key is held, its letter not seen yet */
 +
 +static void
@@ -2274,7 +2275,8 @@ index 0000000..02ad388
 +{
 +
 +	unsetenv(name);
-+	(void)env_setenv(name, EV_NOHOOK, value, keep, env_nounset);
++	/* a copy: the value may be a word of a buffer on the stack */
++	(void)env_setenv(name, EV_VOLATILE | EV_NOHOOK, value, keep, env_nounset);
 +}
 +
 +static size_t
@@ -2500,6 +2502,8 @@ index 0000000..02ad388
 +				break;
 +			m = (k.KeyState.KeyShiftState & EFI_SHIFT_STATE_VALID) != 0 ? k.KeyState.KeyShiftState : 0;
 +			c = k.Key.UnicodeChar;
++			strokes++;
++			states |= m;
 +			if ((m & (EFI_LEFT_LOGO_PRESSED | EFI_RIGHT_LOGO_PRESSED)) != 0)
 +				cmd_down = true;
 +			if (c >= 'A' && c <= 'Z')
@@ -2519,7 +2523,8 @@ index 0000000..02ad388
 +			}
 +			if (k.Key.ScanCode == 0x17)	/* Esc */
 +				keys |= KEY_RESCUE;
-+			if (rv != EFI_SUCCESS)
++			/* some firmware answers for ever with a partial keystroke that says nothing */
++			if (rv != EFI_SUCCESS || (m == 0 && k.Key.UnicodeChar == 0 && k.Key.ScanCode == 0))
 +				break;
 +		}
 +	}
@@ -2571,7 +2576,7 @@ index 0000000..02ad388
 +	blt_fill(0, 0, 0, scr_w, scr_h);
 +	draw_logo();
 +	/* with Command seen held, wait for its letter: the key repeat of the firmware starts after half a second */
-+	for (i = 0; i < 16 || (i < 40 && cmd_down && keys == 0); i++) {
++	for (i = 0; i < 24 || (i < 48 && cmd_down && keys == 0); i++) {
 +		BS->Stall(25000);
 +		poll_keys();
 +	}
@@ -2667,12 +2672,13 @@ index 0000000..02ad388
 +	load_done += len;
 +	if (load_done > load_total)
 +		load_done = load_total;
++	/* every block: the keys may only be in the keyboard's queue for a moment */
++	poll_keys();
++	apply();
 +	v = meter_start + (int)(load_done * ((meter_end - meter_start) * METER_LOADER / METER_KERNEL) / load_total);
 +	if (v - meter_drawn < 4 && load_done != load_total)
 +		return;
 +	meter_drawn = v;
-+	poll_keys();
-+	apply();
 +	draw_screen();
 +}
 +
@@ -2686,7 +2692,7 @@ index 0000000..02ad388
 +		return;
 +	poll_keys();
 +	apply();
-+	printf("pear boot: keys 0x%x\n", keys);	/* serial line only, unless the screen was given back */
++	printf("pear boot: keys 0x%x (%u keystrokes, state 0x%x)\n", keys, strokes, states);	/* serial line only, unless the screen was given back */
 +	/* nothing more is drawn or read from here: what is copied later is copied after ExitBootServices() */
 +	meter_on = false;
 +	if (!pear_owns_screen)

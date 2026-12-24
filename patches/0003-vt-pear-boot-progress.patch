@@ -124,10 +124,10 @@ index 5b4be11..f337770 100644
  		vt_flush(vd);
 diff --git a/sys/dev/vt/vt_pear.c b/sys/dev/vt/vt_pear.c
 new file mode 100644
-index 0000000..2de5dd2
+index 0000000..30648c7
 --- /dev/null
 +++ b/sys/dev/vt/vt_pear.c
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,385 @@
 +/*-
 + * SPDX-License-Identifier: BSD-2-Clause
 + *
@@ -246,8 +246,14 @@ index 0000000..2de5dd2
 +showing(struct vt_device *vd)
 +{
 +
-+	return ((vd->vd_flags & VDF_SPLASH) != 0 && vd->vd_curwindow != NULL &&
-+	    (vd->vd_curwindow->vw_flags & VWF_GRAPHICS) == 0 && !vt_pear_failed);
++	struct vt_window *vw = vd->vd_curwindow;
++
++	/*
++	 * Not VDF_SPLASH: vt(4) drops that as soon as a terminal is opened, which rc(8) does while the screen still shows the logo
++	 * (the console is muted).  The screen is ours until a program takes it, or text is written to it.
++	 */
++	return (vw != NULL && (vw->vw_flags & VWF_GRAPHICS) == 0 && !vt_pear_failed &&
++	    vw->vw_buf.vb_cursor.tp_row == 0 && vw->vw_buf.vb_cursor.tp_col == 0);
 +}
 +
 +static void
@@ -452,7 +458,7 @@ index 0000000..2de5dd2
 +	strlcpy(value, buf, sizeof(value));
 +	callout_stop(&pear_callout);
 +	pear_end = 0;
-+	if (!pear_install) {
++	if (!pear_install || (vd->vd_flags & VDF_SPLASH) == 0) {
 +		pear_install = true;
 +		vd->vd_flags |= VDF_SPLASH;
 +		vd->vd_driver->vd_blank(vd, TC_BLACK);
