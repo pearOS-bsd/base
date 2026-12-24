@@ -29,6 +29,10 @@ class Screen:
         """something in the middle, where a logo of 60x93 is"""
         cx, cy = self.w // 2, self.h // 2
         return self.lit(cx - 30, cy - 46, cx + 30, cy + 46, 128) > 1500
+    def pear(self):
+        """the logo of pearOS and not the firmware's (OVMF's TianoCore is a wide box, so it lights the columns beside the pear)"""
+        cx, cy = self.w // 2, self.h // 2
+        return self.logo() and self.lit(cx - 80, cy - 46, cx - 40, cy + 46) == 0 and self.lit(cx + 40, cy - 46, cx + 80, cy + 46) == 0
     def clean(self):
         """nothing but the middle column and the bar: no text"""
         return self.lit(0, 0, self.w, self.h // 4) == 0 and self.lit(0, 0, self.w // 3, self.h) == 0
@@ -163,8 +167,9 @@ def scenario(name, image, d):
             checks['bar only grows (%.2f..%.2f, %d frames)' % (min(fills, default=0), max(fills, default=0), len(fills))] = \
                 len(set(fills)) > 2 and all(b >= a - 0.02 for a, b in zip(fills, fills[1:]))
             checks['kernel goes on past the loader part'] = last.logo() and last.bar()[0] and last.bar()[1] > 0.26
-            first = next((i for i, (_, s) in enumerate(shots) if s.logo()), 0)
-            checks['no black or text frame after the logo'] = all(s.logo() for _, s in shots[first:])
+            # from the first frame of our logo: the firmware may show its own logo and then black before the loader draws
+            first = next((i for i, (_, s) in enumerate(shots) if s.pear()), None)
+            checks['no black or text frame after the logo'] = first is not None and all(s.pear() for _, s in shots[first:])
             keep(d, shots, early=bs[0][1] if bs else None, loading=bs[len(bs) // 2][1] if bs else None, kernel=last)
     else:
         keys = {'verbose': ['meta_l', 'v'], 'safe': ['shift'], 'single': ['meta_l', 's'], 'recovery': ['meta_l', 'r'], 'rescue': ['esc']}[name]
