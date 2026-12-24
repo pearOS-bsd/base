@@ -138,10 +138,10 @@ index 5b4be11..7ddde88 100644
  		vt_flush(vd);
 diff --git a/sys/dev/vt/vt_pear.c b/sys/dev/vt/vt_pear.c
 new file mode 100644
-index 0000000..158c339
+index 0000000..2ad2909
 --- /dev/null
 +++ b/sys/dev/vt/vt_pear.c
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,400 @@
 +/*-
 + * SPDX-License-Identifier: BSD-2-Clause
 + *
@@ -181,6 +181,9 @@ index 0000000..158c339
 +
 +#include <dev/vt/vt.h>
 +
++/* vt_core.c looks at it with and without the splash (arm64 has none) */
++bool vt_pear_failed;
++
 +#ifdef DEV_SPLASH
 +
 +#include <dev/vt/vt_pear_font.h>
@@ -204,7 +207,6 @@ index 0000000..158c339
 +static uint32_t pear_count;
 +static int pear_start, pear_end, pear_drawn;
 +static bool pear_timer;
-+bool vt_pear_failed;
 +static uint8_t pear_buf[BAR_W * 2 * BAR_H * 2 * 4];
 +static uint8_t pear_sign[SIGN_D * 2 * SIGN_D * 2 * 4];
 +
