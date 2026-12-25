@@ -1,0 +1,20 @@
+vt: a driver without vd_bitblt_argb gets the built-in logo
+
+The pearOS loader always passes an ARGB splash.  vt_drmfb (drm-kmod) has no vd_bitblt_argb, so loading a GPU driver while
+the console is muted (every normal boot) called NULL in vtterm_splash: the machine reset.
+
+--- a/sys/dev/vt/vt_core.c
++++ b/sys/dev/vt/vt_core.c
+@@ -1688,7 +1688,11 @@ vtterm_splash(struct vt_device *vd)
+ 		kmdp = preload_search_by_type("elf64 kernel");
+ 	si = MD_FETCH(kmdp, MODINFOMD_SPLASH, struct splash_info *);
+ 	if (!(vd->vd_flags & VDF_TEXTMODE) && (boothowto & RB_MUTE)) {
+-		if (si == NULL) {
++		/*
++		 * pearOS: the loader always passes its ARGB splash, but not every driver can blit one (vt_drmfb of
++		 * drm-kmod): such a driver gets the built-in logo, not a call through NULL.
++		 */
++		if (si == NULL || vd->vd_driver->vd_bitblt_argb == NULL) {
+ 			top = (vd->vd_height - vt_logo_height) / 2;
+ 			left = (vd->vd_width - vt_logo_width) / 2;
+ 			vd->vd_driver->vd_bitblt_bmp(vd, vd->vd_curwindow,
