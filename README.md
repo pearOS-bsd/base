@@ -7,7 +7,7 @@ pearOS builds its own `base.txz` and `kernel.txz` from FreeBSD source instead of
 | `freebsd.conf` | the FreeBSD release and the exact commit of the source; the release tag |
 | `src.conf` | what is not built (only what the image deleted anyway) |
 | `conf/PEAROS` | the kernel configuration; `darwinator` is built in (commit in `freebsd.conf`), `/boot/kernel.old` is `GENERIC` |
-| `patches/` | every change to FreeBSD's source: the pearOS boot screen (a vt driver that cannot draw the splash, as drm-kmod's, gets the built-in logo); disks also named `diskN`, `diskNsM`, `rdiskN` as on a Mac |
+| `patches/` | every change to FreeBSD's source: the pearOS boot screen (a vt driver that cannot draw the splash, as drm-kmod's, gets the built-in logo); disks also named `diskN`, `diskNsM`, `rdiskN` as on a Mac; FreeBSD's libpam reads its stacks in `/usr/libexec/pearos/bsd/etc/pam.d` (then `/usr/local/etc`), because `/etc/pam.d` is the Mac's (iso moves FreeBSD's files there) |
 | `build.sh` | builds `base-<arch>.txz`, `kernel-<arch>.txz`, `src-<arch>.txz` (kernel sources) and `SHA256SUMS-<arch>` |
 | `tests/` | comparison with FreeBSD's release tarballs, test image, boot test |
 

@@ -9,6 +9,8 @@ for s in base kernel; do
 	fetch -q -o /var/tmp/official-$s.txz "https://download.freebsd.org/releases/amd64/$FREEBSD_RELEASE/$s.txz"
 	python3 tests/check-contents.py /var/tmp/official-$s.txz "$OUT/$s-amd64.txz" "$OUT/contents-$s.txt"
 done
+# patches/0006: FreeBSD's libpam reads its stacks beside the Mac's /etc/pam.d (behaviour: tests/pam-stacks.sh, run by hand on a throwaway VM)
+tar -xOf "$OUT/base-amd64.txz" ./usr/lib/libpam.so.6 | grep -qa /usr/libexec/pearos/bsd/etc/pam.d/ || { echo "libpam does not read pearOS's folder"; exit 1; }
 # the kernel modules the image adds are built against our src.txz, as iso/build.sh does it
 M=/var/tmp/modules; rm -rf $M; mkdir -p $M/sys $M/drm
 tar -xf "$OUT/src-amd64.txz" -C $M/sys

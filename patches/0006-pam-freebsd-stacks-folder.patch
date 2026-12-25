@@ -1,0 +1,13 @@
+--- a/contrib/openpam/lib/libpam/openpam_constants.c
++++ b/contrib/openpam/lib/libpam/openpam_constants.c
+@@ -165,8 +165,8 @@
+ };
+ 
+ const char *openpam_policy_path[] = {
+-	"/etc/pam.d/",
+-	"/etc/pam.conf",
++	/* pearOS: /etc/pam.d is the Mac's, for the Mach-O programs; FreeBSD's programs read their stacks here */
++	"/usr/libexec/pearos/bsd/etc/pam.d/",
+ 	"/usr/local/etc/pam.d/",
+ 	"/usr/local/etc/pam.conf",
+ 	NULL
